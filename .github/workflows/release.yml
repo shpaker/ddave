@@ -1,0 +1,118 @@
+name: Release
+
+# Автоверсионирование и changelog по Conventional Commits.
+#
+# Работает так: release-please читает сообщения коммитов, попавших в main,
+# сам считает следующую версию (fix → патч, feat → минор, «!» или
+# BREAKING CHANGE → мажор) и держит открытым PR с обновлённым CHANGELOG.md.
+# Стоит влить этот PR — появляется тег и релиз с готовыми заметками.
+# Никакой ручной правки версии: она целиком выводится из истории.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    name: Версия и changelog
+    runs-on: ubuntu-latest
+    outputs:
+      released: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@v4
+        id: release
+        with:
+          release-type: go
+          package-name: ddave
+          # Что и под каким заголовком попадёт в CHANGELOG.
+          changelog-types: >
+            [
+              {"type":"feat","section":"Возможности","hidden":false},
+              {"type":"fix","section":"Исправления","hidden":false},
+              {"type":"perf","section":"Производительность","hidden":false},
+              {"type":"refactor","section":"Рефакторинг","hidden":false},
+              {"type":"docs","section":"Документация","hidden":false},
+              {"type":"test","section":"Тесты","hidden":true},
+              {"type":"build","section":"Сборка","hidden":true},
+              {"type":"ci","section":"CI","hidden":true},
+              {"type":"chore","section":"Прочее","hidden":true}
+            ]
+
+  binaries:
+    name: Собрать бинарники к релизу
+    needs: release-please
+    if: needs.release-please.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: windows
+            goarch: amd64
+            ext: .exe
+          - goos: darwin
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: true
+
+      # Ebitengine — это OpenGL и звук, поэтому кросс-сборка требует cgo и
+      # системных заголовков. Для Linux собираем нативно, остальное — через
+      # zig как кросс-компилятор C.
+      - name: Системные зависимости
+        if: matrix.goos == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1-mesa-dev libxrandr-dev libxcursor-dev libxinerama-dev \
+            libxi-dev libasound2-dev
+
+      - name: Собрать
+        if: matrix.goos == 'linux'
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '1'
+        run: |
+          mkdir -p dist
+          go build -ldflags="-s -w" \
+            -o dist/dave-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} \
+            ./cmd/dave
+          go build -ldflags="-s -w" \
+            -o dist/daveextract-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} \
+            ./cmd/daveextract
+
+      # Экстрактор — чистый Go без графики, его можно собрать под любую
+      # платформу без хлопот. Саму игру под Windows и macOS проще собирать
+      # на их же раннерах, поэтому здесь кладём только экстрактор.
+      - name: Собрать экстрактор (кросс)
+        if: matrix.goos != 'linux'
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p dist
+          go build -ldflags="-s -w" \
+            -o dist/daveextract-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} \
+            ./cmd/daveextract
+
+      - name: Приложить к релизу
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ needs.release-please.outputs.tag }}" \
+            dist/* --clobber

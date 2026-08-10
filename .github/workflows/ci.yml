@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Тесты и линт
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: true
+
+      # Ebitengine на Linux требует заголовки X11 и ALSA даже для сборки.
+      - name: Системные зависимости Ebitengine
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1-mesa-dev libxrandr-dev libxcursor-dev libxinerama-dev \
+            libxi-dev libasound2-dev
+
+      - name: gofmt
+        run: |
+          out=$(gofmt -l . | grep -v '^$' || true)
+          if [ -n "$out" ]; then
+            echo "Файлы не отформатированы:"; echo "$out"; exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      # Часть тестов требует оригинальный DAVE.EXE и извлечённые ресурсы.
+      # Без них они не падают, а аккуратно пропускаются (t.Skip), поэтому
+      # прогон осмысленный и без чужих данных в репозитории.
+      - name: Тесты
+        run: go test -race ./...
+
+      - name: Сборка
+        run: |
+          go build ./...
+          GOOS=js GOARCH=wasm go build -o /dev/null ./cmd/dave
+
+  commitlint:
+    name: Проверка сообщений коммитов
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Версия и changelog собираются из сообщений коммитов, поэтому формат
+      # Conventional Commits тут не вкусовщина, а часть сборки релиза.
+      - name: Проверить заголовки коммитов
+        run: |
+          pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9 ,/_-]+\))?!?: .{1,90}$'
+          fail=0
+          base='${{ github.event.pull_request.base.sha }}'
+          head='${{ github.event.pull_request.head.sha }}'
+          while IFS= read -r subject; do
+            [ -z "$subject" ] && continue
+            # Мерж-коммиты формату не подчиняются и проверке не подлежат.
+            case "$subject" in "Merge "*) continue ;; esac
+            if ! printf '%s' "$subject" | grep -Pq "$pattern"; then
+              echo "::error::Не по Conventional Commits: $subject"
+              fail=1
+            fi
+          done < <(git log --format=%s "$base".."$head")
+          if [ "$fail" = 1 ]; then
+            echo ""
+            echo "Ожидается формат: тип(область): описание"
+            echo "Типы: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert"
+            exit 1
+          fi
+          echo "Все заголовки в порядке."
