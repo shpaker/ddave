@@ -1,0 +1,103 @@
+# tiles.toml — что означает каждый номер тайла.
+#
+# Ни одного номера тайла нет в коде игры: код спрашивает у этой таблицы
+# «сквозь этот тайл можно пройти?», а не «а не семнадцатый ли это тайл?».
+# Хотите сделать огонь безопасным, а алмазы — стенами? Правьте здесь.
+#
+# Нумерация — по VGA-набору (158 тайлов), ровно та, что записана в картах
+# уровней внутри оригинального DAVE.EXE.
+
+# Твёрдые тайлы: сквозь них не пройти. Кирпич, камень, металл, трубы.
+solid = [1, 3, 5, 15, 16, 17, 18, 19, 21, 22, 23, 24, 29, 30]
+
+# Смертельные тайлы: огонь, вода и прочая живописная дрянь.
+deadly = [6, 25, 36]
+
+# По этим Дэйв умеет лазать вверх и вниз: деревья и звёзды.
+# Без этой механики половина уровней непроходима.
+climbable = [33, 34, 35, 41]
+
+# Дверь-выход. Открывается только с трофеем в кармане.
+door = 2
+
+# Подбираемые предметы.
+# kind: "score" — просто очки, "trophy" — трофей, "jetpack", "gun".
+# score — сколько очков даёт; значения взяты из таблицы внутри DAVE.EXE.
+
+[[pickup]]
+tile = 4
+kind = "jetpack"
+score = 0
+name = "jetpack"
+
+[[pickup]]
+tile = 10
+kind = "trophy"
+score = 1000
+name = "trophy"
+
+[[pickup]]
+tile = 20
+kind = "gun"
+score = 0
+name = "gun"
+
+[[pickup]]
+tile = 47
+kind = "score"
+score = 100
+name = "blue diamond"
+
+[[pickup]]
+tile = 48
+kind = "score"
+score = 50
+name = "purple ball"
+
+[[pickup]]
+tile = 49
+kind = "score"
+score = 150
+name = "red diamond"
+
+[[pickup]]
+tile = 50
+kind = "score"
+score = 300
+name = "crown"
+
+[[pickup]]
+tile = 51
+kind = "score"
+score = 200
+name = "ring"
+
+[[pickup]]
+tile = 52
+kind = "score"
+score = 500
+name = "wand"
+
+# Анимированные тайлы: номер первого кадра и сколько кадров подряд.
+# В оригинале огонь, вода и сокровища всё время шевелятся — именно эта
+# мелкая суета и делает статичную картинку живой.
+
+[[animation]]
+first = 6
+frames = 4
+name = "fire"
+
+[[animation]]
+first = 10
+frames = 5
+name = "trophy"
+
+[[animation]]
+first = 25
+frames = 4
+name = "water"
+
+[[animation]]
+first = 36
+frames = 5
+name = "weed"
