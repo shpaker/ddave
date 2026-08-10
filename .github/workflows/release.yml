@@ -1,12 +1,15 @@
 name: Release
 
-# Автоверсионирование и changelog по Conventional Commits.
+# Автоверсионирование и changelog по Conventional Commits — без промежуточного
+# pull request'а.
 #
-# Работает так: release-please читает сообщения коммитов, попавших в main,
-# сам считает следующую версию (fix → патч, feat → минор, «!» или
-# BREAKING CHANGE → мажор) и держит открытым PR с обновлённым CHANGELOG.md.
-# Стоит влить этот PR — появляется тег и релиз с готовыми заметками.
-# Никакой ручной правки версии: она целиком выводится из истории.
+# Workflow смотрит коммиты, появившиеся в main после последнего тега, сам
+# выводит следующую версию (fix → патч, feat → минор, «!» или BREAKING CHANGE →
+# мажор), собирает заметки из тех же сообщений и публикует релиз с тегом.
+#
+# Такой вариант выбран сознательно: он не требует разрешать GitHub Actions
+# создавать pull request'ы, то есть работает на настройках репозитория по
+# умолчанию.
 
 on:
   push:
@@ -15,52 +18,147 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  release-please:
+  release:
     name: Версия и changelog
     runs-on: ubuntu-latest
     outputs:
-      released: ${{ steps.release.outputs.release_created }}
-      tag: ${{ steps.release.outputs.tag_name }}
+      released: ${{ steps.version.outputs.released }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
-      - uses: googleapis/release-please-action@v4
-        id: release
+      - uses: actions/checkout@v4
         with:
-          release-type: go
-          package-name: ddave
-          # Что и под каким заголовком попадёт в CHANGELOG.
-          changelog-types: >
-            [
-              {"type":"feat","section":"Возможности","hidden":false},
-              {"type":"fix","section":"Исправления","hidden":false},
-              {"type":"perf","section":"Производительность","hidden":false},
-              {"type":"refactor","section":"Рефакторинг","hidden":false},
-              {"type":"docs","section":"Документация","hidden":false},
-              {"type":"test","section":"Тесты","hidden":true},
-              {"type":"build","section":"Сборка","hidden":true},
-              {"type":"ci","section":"CI","hidden":true},
-              {"type":"chore","section":"Прочее","hidden":true}
-            ]
+          fetch-depth: 0
+
+      - name: Посчитать версию по сообщениям коммитов
+        id: version
+        run: |
+          set -euo pipefail
+
+          prev=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          if [ -z "$prev" ]; then
+            range=""
+            echo "Предыдущих тегов нет — считаем всю историю."
+          else
+            range="$prev..HEAD"
+            echo "Считаем коммиты после $prev."
+          fi
+
+          subjects=$(git log --format=%s $range)
+          bodies=$(git log --format=%B $range)
+
+          if [ -z "$subjects" ]; then
+            echo "Новых коммитов нет — релиз не нужен."
+            echo "released=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          major=0; minor=0; patch=0
+          # «!» перед двоеточием или BREAKING CHANGE в теле — мажорная версия.
+          if printf '%s' "$subjects" | grep -Pq '^[a-z]+(\([^)]*\))?!:' \
+             || printf '%s' "$bodies" | grep -q 'BREAKING CHANGE'; then
+            major=1
+          fi
+          printf '%s' "$subjects" | grep -Pq '^feat(\([^)]*\))?!?:' && minor=1 || true
+          printf '%s' "$subjects" | grep -Pq '^fix(\([^)]*\))?!?:'  && patch=1 || true
+
+          if [ "$major$minor$patch" = "000" ]; then
+            echo "Только служебные коммиты (docs, ci, chore) — версию не двигаем."
+            echo "released=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          cur=${prev#v}
+          cur=${cur:-0.0.0}
+          IFS=. read -r MA MI PA <<< "$cur"
+          MA=${MA:-0}; MI=${MI:-0}; PA=${PA:-0}
+
+          if [ "$major" = 1 ]; then
+            # До первой мажорной версии ломающие изменения поднимают минор:
+            # так принято в semver для веток 0.x.
+            if [ "$MA" = 0 ]; then MI=$((MI+1)); PA=0; else MA=$((MA+1)); MI=0; PA=0; fi
+          elif [ "$minor" = 1 ]; then
+            MI=$((MI+1)); PA=0
+          else
+            PA=$((PA+1))
+          fi
+
+          tag="v$MA.$MI.$PA"
+          echo "Следующая версия: $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "released=true" >> "$GITHUB_OUTPUT"
+
+          # --- Заметки к релизу ---
+          section() {
+            local pattern="$1" title="$2"
+            local lines
+            lines=$(git log --format='%s' $range | grep -P "$pattern" || true)
+            if [ -n "$lines" ]; then
+              echo "### $title" >> notes.md
+              printf '%s\n' "$lines" \
+                | sed -E 's/^[a-z]+(\([^)]*\))?!?: *//' \
+                | sed -E 's/^/- /' >> notes.md
+              echo "" >> notes.md
+            fi
+          }
+
+          : > notes.md
+          section '^feat(\([^)]*\))?!?:'     'Возможности'
+          section '^fix(\([^)]*\))?!?:'      'Исправления'
+          section '^perf(\([^)]*\))?!?:'     'Производительность'
+          section '^refactor(\([^)]*\))?!?:' 'Рефакторинг'
+          section '^docs(\([^)]*\))?!?:'     'Документация'
+
+          if [ -n "$prev" ]; then
+            echo "**Полный список изменений**: https://github.com/${GITHUB_REPOSITORY}/compare/$prev...$tag" >> notes.md
+          fi
+          echo "Заметки:"; cat notes.md
+
+      - name: Обновить CHANGELOG.md
+        if: steps.version.outputs.released == 'true'
+        run: |
+          set -euo pipefail
+          tag='${{ steps.version.outputs.tag }}'
+          date=$(date +%Y-%m-%d)
+
+          { echo "## $tag — $date"; echo ""; cat notes.md; echo ""; } > new.md
+          if [ -f CHANGELOG.md ]; then
+            # Сохраняем заголовок файла, если он уже есть.
+            cat CHANGELOG.md >> new.md
+          else
+            echo "# Changelog" | cat - new.md > tmp.md && mv tmp.md new.md
+          fi
+          mv new.md CHANGELOG.md
+
+          git config user.name  'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add CHANGELOG.md
+          git commit -m "chore(release): $tag [skip ci]"
+          git tag -a "$tag" -m "$tag"
+          git push origin HEAD:main
+          git push origin "$tag"
+
+      - name: Опубликовать релиз
+        if: steps.version.outputs.released == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create '${{ steps.version.outputs.tag }}' \
+            --title '${{ steps.version.outputs.tag }}' \
+            --notes-file notes.md
 
   binaries:
     name: Собрать бинарники к релизу
-    needs: release-please
-    if: needs.release-please.outputs.released == 'true'
+    needs: release
+    if: needs.release.outputs.released == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    strategy:
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-          - goos: windows
-            goarch: amd64
-            ext: .exe
-          - goos: darwin
-            goarch: arm64
     steps:
       - uses: actions/checkout@v4
 
@@ -69,50 +167,28 @@ jobs:
           go-version: '1.24'
           cache: true
 
-      # Ebitengine — это OpenGL и звук, поэтому кросс-сборка требует cgo и
-      # системных заголовков. Для Linux собираем нативно, остальное — через
-      # zig как кросс-компилятор C.
-      - name: Системные зависимости
-        if: matrix.goos == 'linux'
+      - name: Системные зависимости Ebitengine
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libgl1-mesa-dev libxrandr-dev libxcursor-dev libxinerama-dev \
             libxi-dev libasound2-dev
 
-      - name: Собрать
-        if: matrix.goos == 'linux'
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: '1'
+      - name: Собрать игру и экстрактор
         run: |
+          set -euo pipefail
           mkdir -p dist
-          go build -ldflags="-s -w" \
-            -o dist/dave-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} \
-            ./cmd/dave
-          go build -ldflags="-s -w" \
-            -o dist/daveextract-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} \
-            ./cmd/daveextract
-
-      # Экстрактор — чистый Go без графики, его можно собрать под любую
-      # платформу без хлопот. Саму игру под Windows и macOS проще собирать
-      # на их же раннерах, поэтому здесь кладём только экстрактор.
-      - name: Собрать экстрактор (кросс)
-        if: matrix.goos != 'linux'
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: '0'
-        run: |
-          mkdir -p dist
-          go build -ldflags="-s -w" \
-            -o dist/daveextract-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} \
-            ./cmd/daveextract
+          go build -ldflags="-s -w" -o dist/dave-linux-amd64 ./cmd/dave
+          go build -ldflags="-s -w" -o dist/daveextract-linux-amd64 ./cmd/daveextract
+          # Экстрактор — чистый Go без графики, его легко собрать под всё.
+          for target in "windows amd64 .exe" "darwin arm64 " "darwin amd64 "; do
+            set -- $target
+            GOOS=$1 GOARCH=$2 CGO_ENABLED=0 go build -ldflags="-s -w" \
+              -o "dist/daveextract-$1-$2${3:-}" ./cmd/daveextract
+          done
+          ls -la dist
 
       - name: Приложить к релизу
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload "${{ needs.release-please.outputs.tag }}" \
-            dist/* --clobber
+        run: gh release upload '${{ needs.release.outputs.tag }}' dist/* --clobber
