@@ -1,0 +1,64 @@
+# monsters.toml — кто живёт на каком уровне.
+#
+# Позиции, маршруты и «спокойствие» монстров лежат в самих уровнях (их
+# извлёк экстрактор из DAVE.EXE), а вот внешний вид в данных не хранится:
+# в оригинале тип монстра выбирался прямо в коде, по номеру уровня. Мы вынесли
+# это сюда, чтобы можно было завести новую живность, не трогая ни строчки Go.
+#
+# tile — базовый тайл монстра; кадры анимации идут за ним подряд.
+# frames — сколько кадров в его анимации.
+# Первые два уровня нарочно пустые: игрока сначала учат прыгать и собирать,
+# и только потом начинают в него стрелять.
+
+[[monster]]
+level = 3
+tile = 89
+frames = 4
+name = "purple spider"
+
+[[monster]]
+level = 4
+tile = 93
+frames = 4
+name = "red ufo"
+
+[[monster]]
+level = 5
+tile = 97
+frames = 4
+name = "green sphere"
+
+[[monster]]
+level = 6
+tile = 101
+frames = 4
+name = "silver spinner"
+
+[[monster]]
+level = 7
+tile = 105
+frames = 4
+name = "green dragon"
+
+[[monster]]
+level = 8
+tile = 109
+frames = 4
+name = "silver sphere"
+
+[[monster]]
+level = 9
+tile = 113
+frames = 4
+name = "red sphere"
+
+[[monster]]
+level = 10
+tile = 117
+frames = 4
+name = "spinning stars"
+
+# Сколько тактов держится один кадр анимации монстра.
+frame_ticks = 5
+# Очки за подстреленного монстра.
+kill_score = 300

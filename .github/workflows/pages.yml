@@ -1,0 +1,97 @@
+name: Pages
+
+# Собирает веб-версию и публикует её на GitHub Pages.
+#
+# Ресурсы игры (графика, уровни, звуки) в репозитории не лежат — это данные
+# оригинального DAVE.EXE. Поэтому workflow скачивает оригинал сам, проверяет
+# контрольную сумму и прогоняет через наш экстрактор. Скачивается при этом
+# СЖАТАЯ LZEXE-версия: её распаковывает наш собственный распаковщик, так что
+# заодно это проверка того, что он работает.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  # Раздача числится за аккаунтом самого John Romero; DOS-версия 1990 года
+  # распространялась свободно.
+  DAVE_URL: "https://archive.org/download/DangerousDaveLZWDecompressed/Dangerous%20Dave%20%28Original%29.zip"
+  DAVE_MD5: "bbf11273a7f144b46601bb6264bcfabb"
+
+jobs:
+  build:
+    name: Собрать WASM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: true
+
+      - name: Кэш оригинальных файлов игры
+        id: cache-original
+        uses: actions/cache@v4
+        with:
+          path: original
+          key: dave-original-${{ env.DAVE_MD5 }}
+
+      - name: Скачать оригинал игры
+        if: steps.cache-original.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p original .dl
+          curl -sSL --fail --retry 3 --retry-delay 5 -o .dl/dave.zip "$DAVE_URL"
+
+          echo "$DAVE_MD5  .dl/dave.zip" | md5sum -c -
+
+          unzip -o -q .dl/dave.zip -d .dl/x
+          find .dl/x -iname 'DAVE.EXE'     -exec cp {} original/DAVE.EXE \;
+          find .dl/x -iname 'EGADAVE.DAV'  -exec cp {} original/EGADAVE.DAV \;
+          ls -la original/
+
+      - name: Извлечь ресурсы из DAVE.EXE
+        run: |
+          set -euo pipefail
+          go run ./cmd/daveextract -in original -out assets -sheets=false
+          test -f assets/tiles_vga.png
+          test -d assets/levels
+          test -d assets/sounds
+
+      - name: Собрать веб-версию
+        run: make wasm
+
+      - name: Не забыть про 404 и Jekyll
+        run: |
+          # Точка входа одна, поэтому 404 просто повторяет её.
+          cp build/web/index.html build/web/404.html
+          # Иначе GitHub Pages прогонит всё через Jekyll и может выкинуть файлы.
+          touch build/web/.nojekyll
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    name: Опубликовать
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

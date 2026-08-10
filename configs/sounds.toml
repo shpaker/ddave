@@ -1,0 +1,19 @@
+# sounds.toml — какой звук на какое событие.
+#
+# Имена — это файлы из assets/sounds без расширения. Их извлёк экстрактор
+# прямо из DAVE.EXE вместе с именами, которые дали им авторы в 1990-м.
+# Настоящих звуков в игре всего двенадцать; остальные полсотни слотов
+# помечены там же как «->UNUSED<-» — заготовки, до которых не дошли руки.
+#
+# Подмените WAV своим файлом — игра подхватит, ничего не подозревая.
+
+jump = "jumping"
+pickup = "gotsomethng"
+treasure = "treasure"
+trophy = "gottrophy"
+jetpack_pickup = "tojetpack"
+shoot = "walking"
+death = "explosion"
+monster_die = "explosion"
+level_done = "nextlevel"
+game_over = "ouch"

@@ -1,32 +1,26 @@
-# If you prefer the allow list template instead of the deny list, see community template:
-# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
-#
-# Binaries for programs and plugins
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
+# Оригинальные файлы игры — чужие данные, в репозиторий не кладём.
+/original/
 
-# Test binary, built with `go test -c`
-*.test
+# Результат работы экстрактора: генерируется из DAVE.EXE, а не хранится.
+/assets/
 
-# Code coverage profiles and other test artifacts
-*.out
-coverage.*
-*.coverprofile
-profile.cov
+# Ресурсы, которые make wasm копирует внутрь модуля перед сборкой.
+/internal/infra/bundle/data/assets/
+/internal/infra/bundle/data/configs/
 
-# Dependency directories (remove the comment below to include it)
-# vendor/
+# Сборка
+/bin/
+/build/
 
-# Go workspace file
-go.work
-go.work.sum
+# Сейв игрока
+/dddave-save.txt
+/dscores.txt
 
-# env file
-.env
+# Логи сессии разработки
+/dddave-session-log.*
 
-# Editor/IDE
-# .idea/
-# .vscode/
+# Локальные настройки инструментов
+/.claude/
+
+# Мусор macOS
+.DS_Store
