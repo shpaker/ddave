@@ -188,3 +188,47 @@ func TestDecorationIsWalkThrough(t *testing.T) {
 		t.Errorf("Дэйв застрял в декорации: X = %d", s.Player.X)
 	}
 }
+
+// Стоя на краю платформы, Дэйв обязан считаться стоящим на земле — и прыгать.
+//
+// Раньше «на земле» требовало обеих нижних точек на твёрдом, а падение
+// проверялось по одной. Из-за этой несогласованности на правом краю блока
+// Дэйв повисал: не падал и не прыгал.
+func TestJumpsFromPlatformEdge(t *testing.T) {
+	// Платформа из одной клетки в колонке 5; вокруг пустота.
+	lv := world(t, func(set func(x, y int, id level.TileID)) {
+		set(5, 9, 17)
+	})
+
+	// Ставим Дэйва так, чтобы правая нога висела над пропастью.
+	s := newSession(t, lv, 5*level.TileSize+6, 128)
+	s.Step(Intent{})
+
+	if !s.Player.OnGround {
+		t.Fatalf("на краю платформы Дэйв не считается стоящим на земле (X=%d)", s.Player.X)
+	}
+
+	startY := s.Player.Y
+	s.Step(Intent{Jump: true})
+	if !s.Player.Jumping {
+		t.Fatal("с края платформы Дэйв не смог прыгнуть")
+	}
+	for i := 0; i < 10; i++ {
+		s.Step(Intent{})
+	}
+	if s.Player.Y >= startY {
+		t.Errorf("прыжок с края не поднял Дэйва: было Y=%d, стало %d", startY, s.Player.Y)
+	}
+}
+
+// И зеркальный случай: висит левая нога.
+func TestStandsOnLeftEdge(t *testing.T) {
+	lv := world(t, func(set func(x, y int, id level.TileID)) {
+		set(5, 9, 17)
+	})
+	s := newSession(t, lv, 5*level.TileSize-6, 128)
+	s.Step(Intent{})
+	if !s.Player.OnGround {
+		t.Errorf("на левом краю платформы Дэйв не стоит на земле (X=%d)", s.Player.X)
+	}
+}

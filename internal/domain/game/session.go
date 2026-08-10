@@ -154,8 +154,14 @@ func (s *Session) Step(in Intent) Events {
 		s.Player.Climbing = false
 	}
 
-	// Стоит ли Дэйв на твёрдом. Лазание отменяет падение.
-	s.Player.OnGround = (!contact.BottomRight && !contact.BottomLeft) || s.Player.Climbing
+	// Стоит ли Дэйв на твёрдом.
+	//
+	// Опорой считается любая из двух нижних точек, а не обе сразу. Это важно:
+	// падение проверяется по одной точке, и если «на земле» требовать обе,
+	// на самом краю платформы Дэйв повисает — не падает, потому что левая
+	// точка ещё на блоке, но и не прыгает, потому что правая уже в воздухе.
+	// Ровно на этом он и залипал.
+	s.Player.OnGround = (!contact.BottomRight || !contact.BottomLeft) || s.Player.Climbing
 
 	ev.AtDoor = found.Door
 	ev.TouchedDeadly = found.Deadly
@@ -232,14 +238,19 @@ func (s *Session) applyIntent(in Intent, c Contact) intentResult {
 	p := &s.Player
 	ph := s.Physics
 
-	// Ходьба вправо и влево — только если стена не мешает.
-	if in.Right && c.CanGoRight() {
+	// Ходьба вправо и влево.
+	//
+	// Свобода пути проверяется по КОНЕЧНОЙ точке шага, а не по текущей. Если
+	// проверять до шага (как делал оригинал), Дэйв каждый раз въезжает в стену
+	// на пару пикселей: шаг равен двум, а проверка разрешает его целиком.
+	// Спрайт шире хитбокса, и этот въезд видно — Дэйв будто утоплен в кладку.
+	if in.Right && s.freeSideways(p.X+ph.WalkSpeed, p.Y, DirRight) {
 		p.X += ph.WalkSpeed
 		p.LastDir = DirRight
 		p.AnimTick++
 		res.moved = true
 	}
-	if in.Left && c.CanGoLeft() {
+	if in.Left && s.freeSideways(p.X-ph.WalkSpeed, p.Y, DirLeft) {
 		p.X -= ph.WalkSpeed
 		p.LastDir = DirLeft
 		p.AnimTick++
@@ -336,6 +347,20 @@ func (s *Session) applyIntent(in Intent, c Contact) intentResult {
 	}
 
 	return res
+}
+
+// freeSideways сообщает, свободно ли для Дэйва в точке (x, y) с той стороны,
+// куда он собрался шагнуть.
+func (s *Session) freeSideways(x, y int, dir Direction) bool {
+	h := s.Physics.Hitbox
+	ux, uy := h.RightUpperX, h.RightUpperY
+	lx, ly := h.RightLowerX, h.RightLowerY
+	if dir == DirLeft {
+		ux, uy = h.LeftUpperX, h.LeftUpperY
+		lx, ly = h.LeftLowerX, h.LeftLowerY
+	}
+	return probe(s.Level, s.Tiles, x+ux, y+uy).Clear &&
+		probe(s.Level, s.Tiles, x+lx, y+ly).Clear
 }
 
 // applyGravity роняет Дэйва вниз, если его ничто не держит.

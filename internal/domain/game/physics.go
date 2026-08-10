@@ -214,6 +214,14 @@ func CanClimbHere(p *Player, lv *level.Level, tab *tiles.Table, h Hitbox) bool {
 }
 
 // HasFooting сообщает, есть ли твёрдое прямо под ногами.
+//
+// Щупаем обе ноги, а не одну: опора под любой из них удерживает Дэйва.
+// Так проверка совпадает с той, по которой считается OnGround, и он больше
+// не залипает на краю платформы — состояния «не падаю» и «стою на земле»
+// теперь означают одно и то же.
 func HasFooting(p *Player, lv *level.Level, tab *tiles.Table, h Hitbox) bool {
-	return !probe(lv, tab, p.X+h.FootX, p.Y+h.FootY).Clear
+	left := !probe(lv, tab, p.X+h.FootX, p.Y+h.FootY).Clear
+	rightX := p.X + h.BottomRightX
+	right := !probe(lv, tab, rightX, p.Y+h.FootY).Clear
+	return left || right
 }
